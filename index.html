@@ -153,19 +153,16 @@ const cableG = globeG.append('g');
 const dotG   = globeG.append('g');
 
 let activeFilter = 'all';
-let spinning = true;
 let hovered = null;
 const tooltip = document.getElementById('tooltip');
 
 // ── Drag ─────────────────────────────────────────────────────────
 svg.call(d3.drag()
-  .on('start', () => { spinning = false; })
   .on('drag', (e) => {
     const r = projection.rotate();
     projection.rotate([r[0] + e.dx * 0.3, r[1] - e.dy * 0.3]);
     redraw();
   })
-  .on('end', () => { spinning = true; })
 );
 
 // ── World land ────────────────────────────────────────────────────
@@ -190,14 +187,13 @@ cableG.selectAll('path')
   .attr('stroke-dasharray', d => isPlanned(d.properties.color) ? '4,3' : null)
   .on('mouseenter', function(e, d) {
     hovered = d.properties.id;
-    spinning = false;
     showTooltip(e, `<div class="tt-name" style="color:${d.properties.color||'#64b5f6'}">${d.properties.name}</div>
       <div class="tt-row">Status: <span>${isPlanned(d.properties.color) ? 'Planned / Under construction' : 'Active'}</span></div>`);
     highlightCable(d.properties.id);
   })
   .on('mousemove', moveTooltip)
   .on('mouseleave', function() {
-    hovered = null; spinning = true;
+    hovered = null;
     hideTooltip(); clearHighlight();
   })
   .each(function(d) { cableEls.push({ el: this, d }); });
@@ -214,7 +210,7 @@ dotG.selectAll('circle')
     showTooltip(e, `<div class="tt-name">${d.properties.name}</div><div class="tt-row">Cable landing station</div>`);
   })
   .on('mousemove', moveTooltip)
-  .on('mouseleave', function() { spinning = true; hideTooltip(); })
+  .on('mouseleave', function() { hideTooltip(); })
   .each(function(d) { dotEls.push({ el: this, d }); });
 
 // ── Tooltip ───────────────────────────────────────────────────────
@@ -284,18 +280,6 @@ function redraw() {
     d3.select(el).attr('display', null).attr('cx', c[0]).attr('cy', c[1]);
   });
 }
-
-// ── Spin ──────────────────────────────────────────────────────────
-let last = null;
-(function frame(t) {
-  if (spinning) {
-    const dt = last ? t - last : 0; last = t;
-    const r = projection.rotate();
-    projection.rotate([r[0] + dt * 0.012, r[1]]);
-    redraw();
-  } else { last = null; }
-  requestAnimationFrame(frame);
-})();
 
 applyFilter(); updateStats(); redraw();
 </script>
