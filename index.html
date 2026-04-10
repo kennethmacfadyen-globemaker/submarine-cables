@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Submarine Cable Map</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #050d1a;
+    color: #e2e8f0;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  h1 {
+    font-size: 1rem;
+    font-weight: 400;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: #64b5f6;
+    padding: 10px 0 4px;
+    opacity: 0.85;
+  }
+  #controls {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+    justify-content: center;
+    z-index: 10;
+  }
+  .btn {
+    padding: 4px 12px;
+    border-radius: 20px;
+    border: 1px solid #2a4a6b;
+    background: rgba(255,255,255,0.04);
+    color: #94a3b8;
+    cursor: pointer;
+    font-size: 0.72rem;
+    letter-spacing: 0.05em;
+    transition: all 0.2s;
+  }
+  .btn:hover { background: rgba(100,181,246,0.12); color: #e2e8f0; }
+  .btn.active { background: rgba(100,181,246,0.2); color: #64b5f6; border-color: #64b5f6; }
+  #stats {
+    font-size: 0.68rem;
+    color: #475569;
+    margin-bottom: 4px;
+    letter-spacing: 0.04em;
+  }
+  #globe-wrap {
+    position: relative;
+    flex: 1;
+    width: 100%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+  svg { cursor: grab; }
+  svg:active { cursor: grabbing; }
+
+  .graticule { fill: none; stroke: #0d2340; stroke-width: 0.4; }
+  .sphere { fill: #040c18; }
+  .land { fill: #0d1f35; stroke: #1a3a5c; stroke-width: 0.5; }
+  .cable-path {
+    fill: none;
+    stroke-width: 1.2;
+    stroke-linecap: round;
+    opacity: 0.6;
+    transition: opacity 0.15s, stroke-width 0.15s;
+    cursor: pointer;
+  }
+  .cable-path:hover { opacity: 1; stroke-width: 2.5; }
+  .cable-path.dimmed { opacity: 0.08; }
+  .cable-path.highlighted { opacity: 1; stroke-width: 2.8; }
+
+  .landing-dot {
+    fill: #e2e8f0;
+    stroke: #64b5f6;
+    stroke-width: 0.6;
+    r: 1.8;
+    opacity: 0.5;
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+  .landing-dot:hover { opacity: 1; r: 3; }
+  .landing-dot.tbd { fill: #475569; stroke: #475569; }
+
+  #tooltip {
+    position: fixed;
+    pointer-events: none;
+    background: rgba(5, 13, 26, 0.92);
+    border: 1px solid #1e3a5f;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 0.74rem;
+    line-height: 1.55;
+    color: #cbd5e1;
+    max-width: 260px;
+    z-index: 100;
+    backdrop-filter: blur(4px);
+    display: none;
+  }
+  #tooltip .tt-name {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: #e2e8f0;
+    margin-bottom: 3px;
+  }
+  #tooltip .tt-row { color: #64748b; }
+  #tooltip .tt-row span { color: #94a3b8; }
+
+  #loading {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    color: #475569;
+    font-size: 0.8rem;
+    letter-spacing: 0.1em;
+  }
+  .spinner {
+    width: 28px; height: 28px;
+    border: 2px solid #1e3a5f;
+    border-top-color: #64b5f6;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    margin: 0 auto 10px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #legend {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    font-size: 0.65rem;
+    color: #334155;
+    line-height: 1.8;
+  }
+  #legend span { display: inline-block; width: 20px; height: 2px; border-radius: 1px; vertical-align: middle; margin-right: 5px; }
+</style>
+</head>
+<body>
+<h1>Submarine Cable Map</h1>
+<div id="controls">
+  <button class="btn active" data-filter="all">All Cables</button>
+  <button class="btn" data-filter="active">Active</button>
+  <button class="btn" data-filter="planned">Planned</button>
+  <button class="btn" data-filter="landing">Landing Points</button>
+</div>
+<div id="stats">Loading…</div>
+<div id="globe-wrap">
+  <div id="loading"><div class="spinner"></div>Fetching cable data…</div>
+</div>
+<div id="tooltip"></div>
+<div id="legend">
+  <div><span style="background:#64b5f6"></span>Active cable</div>
+  <div><span style="background:#94a3b8;border-top:1px dashed #94a3b8;background:none;border-bottom:none;border-left:none;border-right:none;width:20px"></span>Planned cable</div>
+  <div><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#e2e8f0;border:1px solid #64b5f6;vertical-align:middle;margin-right:5px"></span>Landing point</div>
+</div>
+
+<script>
+const W = window.innerWidth, H = window.innerHeight - 80;
+const R = Math.min(W, H) * 0.44;
+
+const svg = d3.select('#globe-wrap').append('svg')
+  .attr('width', W).attr('height', H);
+
+const defs = svg.append('defs');
+
+// Ocean glow filter
+const filter = defs.append('filter').attr('id', 'cable-glow').attr('x', '-20%').attr('y', '-20%').attr('width', '140%').attr('height', '140%');
+filter.append('feGaussianBlur').attr('stdDeviation', '2').attr('result', 'blur');
+const merge = filter.append('feMerge');
+merge.append('feMergeNode').attr('in', 'blur');
+merge.append('feMergeNode').attr('in', 'SourceGraphic');
+
+const clip = defs.append('clipPath').attr('id', 'globe-clip');
+clip.append('circle').attr('cx', W/2).attr('cy', H/2).attr('r', R);
+
+const projection = d3.geoOrthographic()
+  .scale(R)
+  .translate([W/2, H/2])
+  .clipAngle(90)
+  .rotate([0, -20]);
+
+const path = d3.geoPath().projection(projection);
+
+const globeG = svg.append('g').attr('clip-path', 'url(#globe-clip)');
+globeG.append('circle').attr('class', 'sphere').attr('cx', W/2).attr('cy', H/2).attr('r', R);
+globeG.append('path').datum(d3.geoGraticule()()).attr('class', 'graticule');
+
+const landG   = globeG.append('g').attr('class', 'land-group');
+const cableG  = globeG.append('g').attr('class', 'cable-group');
+const dotG    = globeG.append('g').attr('class', 'dot-group');
+
+// State
+let activeFilter = 'all';
+let cableData = [];   // [{feature, detail}]
+let landingData = []; // GeoJSON features
+let cableElements = []; // SVG path nodes + meta
+let landingElements = []; // SVG circle nodes + meta
+let hovered = null;
+let spinning = true;
+let dragActive = false;
+
+const tooltip = document.getElementById('tooltip');
+
+// ── Drag to rotate ──────────────────────────────────────────────
+let v0, r0, q0;
+
+function trackballProject(x, y) {
+  const r = R, d = Math.hypot(x - W/2, y - H/2);
+  if (d < r * Math.SQRT1_2) return [x - W/2, H/2 - y, Math.sqrt(r*r - d*d)];
+  const t = r * Math.SQRT1_2 / d;
+  return [(x - W/2) * t, (H/2 - y) * t, 0];
+}
+
+svg.call(d3.drag()
+  .on('start', (e) => {
+    dragActive = true;
+    spinning = false;
+    v0 = trackballProject(e.x, e.y);
+    r0 = projection.rotate();
+    q0 = d3.geoInterpolate(projection.rotate(), projection.rotate());
+  })
+  .on('drag', (e) => {
+    const v1 = trackballProject(e.x, e.y);
+    const axis = d3.cross(v0, v1);
+    const angle = Math.atan2(d3.cross(v0, v1).length ?? Math.hypot(...d3.cross(v0,v1)), d3.dot(v0, v1));
+    if (axis && Math.hypot(...axis) > 0) {
+      const r = r0;
+      projection.rotate([r[0] + (e.x - e.subject.x) * 0.3, r[1] - (e.y - e.subject.y) * 0.3]);
+      redraw();
+    }
+  })
+  .on('end', () => {
+    dragActive = false;
+    spinning = true;
+  })
+);
+
+// Simple drag: just use dx/dy
+svg.on('.drag', null);
+svg.call(d3.drag()
+  .on('start', (e) => { dragActive = true; spinning = false; })
+  .on('drag', (e) => {
+    const r = projection.rotate();
+    projection.rotate([r[0] + e.dx * 0.3, r[1] - e.dy * 0.3]);
+    redraw();
+  })
+  .on('end', () => { dragActive = false; spinning = true; })
+);
+
+// ── Load data ────────────────────────────────────────────────────
+const CABLE_GEO_URL   = 'https://www.submarinecablemap.com/api/v3/cable/cable-geo.json';
+const LANDING_GEO_URL = 'https://www.submarinecablemap.com/api/v3/landing-point/landing-point-geo.json';
+const CABLE_ALL_URL   = 'https://www.submarinecablemap.com/api/v3/cable/all.json';
+const WORLD_URL       = 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json';
+
+Promise.all([
+  d3.json(WORLD_URL),
+  d3.json(CABLE_GEO_URL),
+  d3.json(LANDING_GEO_URL),
+  d3.json(CABLE_ALL_URL),
+]).then(([world, cableGeo, landingGeo, cableAll]) => {
+  document.getElementById('loading').remove();
+
+  // Build detail lookup from cable.json (id → {is_planned})
+  // cable all.json is just [{id, name}] — we'll mark planned via a fetch of individual cables
+  // Instead, detect planned by checking rfs from cable-geo color (#939597 is the "grey/unset" default)
+  // We'll fetch a batch of individual cable details asynchronously for richer tooltips
+
+  const allIds = new Set(cableAll.map(c => c.id));
+
+  // Draw land
+  const land = topojson.feature(world, world.objects.countries);
+  landG.selectAll('path').data(land.features)
+    .join('path').attr('class', 'land').attr('d', path);
+
+  // Store GeoJSON
+  cableData = cableGeo.features;
+  landingData = landingGeo.features.filter(f => !f.properties.is_tbd);
+
+  // Build cable detail map lazily (batch fetch top cables)
+  const detailMap = {};
+
+  // Draw cables
+  cableElements = [];
+  cableG.selectAll('path')
+    .data(cableData)
+    .join('path')
+    .attr('class', 'cable-path')
+    .attr('d', d => path(d.geometry))
+    .attr('stroke', d => d.properties.color || '#64b5f6')
+    .attr('stroke-dasharray', d => isPlannedColor(d.properties.color) ? '4,3' : null)
+    .on('mouseenter', function(e, d) {
+      hovered = d.properties.id;
+      spinning = false;
+      showCableTooltip(e, d);
+      highlightCable(d.properties.id);
+    })
+    .on('mousemove', (e) => moveTooltip(e))
+    .on('mouseleave', function() {
+      hovered = null;
+      spinning = true;
+      hideTooltip();
+      clearHighlight();
+    })
+    .each(function(d) {
+      cableElements.push({ el: this, id: d.properties.id, feature: d });
+    });
+
+  // Draw landing points
+  landingElements = [];
+  dotG.selectAll('circle')
+    .data(landingData)
+    .join('circle')
+    .attr('class', d => `landing-dot${d.properties.is_tbd ? ' tbd' : ''}`)
+    .attr('r', 1.8)
+    .on('mouseenter', function(e, d) {
+      spinning = false;
+      showLandingTooltip(e, d);
+    })
+    .on('mousemove', (e) => moveTooltip(e))
+    .on('mouseleave', function() {
+      spinning = true;
+      hideTooltip();
+    })
+    .each(function(d) {
+      landingElements.push({ el: this, feature: d });
+    });
+
+  updateStats();
+  applyFilter();
+  redraw();
+  startSpin();
+
+  // Async: fetch planned status for all cables via all.json (just id+name) —
+  // We'll fetch individual cable details on hover for rich tooltip
+}).catch(err => {
+  document.getElementById('loading').innerHTML = `<div style="color:#ef4444">Failed to load data.<br>${err.message}</div>`;
+});
+
+// Heuristic: default grey color = likely planned (not confirmed, just visual cue)
+function isPlannedColor(color) {
+  if (!color) return false;
+  const c = color.toLowerCase();
+  return c === '#939597' || c === '#9b9b9b' || c === '#aaaaaa' || c === '#999';
+}
+
+// ── Tooltip ──────────────────────────────────────────────────────
+const cableDetailCache = {};
+
+function showCableTooltip(e, d) {
+  const id = d.properties.id;
+  const name = d.properties.name;
+  const planned = isPlannedColor(d.properties.color);
+  const color = d.properties.color || '#64b5f6';
+
+  tooltip.innerHTML = `<div class="tt-name" style="color:${color}">${name}</div>
+    <div class="tt-row">Status: <span>${planned ? 'Planned / Under construction' : 'Active'}</span></div>
+    <div class="tt-row" id="tt-detail">Loading details…</div>`;
+  tooltip.style.display = 'block';
+  moveTooltip(e);
+
+  // Fetch detail if not cached
+  if (!cableDetailCache[id]) {
+    fetch(`https://www.submarinecablemap.com/api/v3/cable/${id}.json`)
+      .then(r => r.json())
+      .then(detail => {
+        cableDetailCache[id] = detail;
+        if (hovered === id) updateDetailInTooltip(detail, color);
+      }).catch(() => {});
+  } else {
+    updateDetailInTooltip(cableDetailCache[id], color);
+  }
+}
+
+function updateDetailInTooltip(detail, color) {
+  const el = document.getElementById('tt-detail');
+  if (!el) return;
+  let html = '';
+  if (detail.length) html += `<div class="tt-row">Length: <span>${detail.length}</span></div>`;
+  if (detail.rfs) html += `<div class="tt-row">RFS: <span>${detail.rfs}</span></div>`;
+  if (detail.owners) html += `<div class="tt-row">Owners: <span>${detail.owners.split(',').slice(0,3).join(', ')}${detail.owners.split(',').length > 3 ? '…' : ''}</span></div>`;
+  if (detail.landing_points && detail.landing_points.length) {
+    const countries = [...new Set(detail.landing_points.map(lp => lp.country).filter(Boolean))];
+    html += `<div class="tt-row">Countries: <span>${countries.slice(0,4).join(', ')}${countries.length > 4 ? ` +${countries.length-4}` : ''}</span></div>`;
+  }
+  el.outerHTML = html || '<div class="tt-row">No additional details</div>';
+}
+
+function showLandingTooltip(e, d) {
+  tooltip.innerHTML = `<div class="tt-name">${d.properties.name}</div>
+    <div class="tt-row">Cable landing station</div>`;
+  tooltip.style.display = 'block';
+  moveTooltip(e);
+}
+
+function moveTooltip(e) {
+  const tx = e.clientX + 14, ty = e.clientY - 10;
+  tooltip.style.left = Math.min(tx, window.innerWidth - 270) + 'px';
+  tooltip.style.top = Math.max(ty, 4) + 'px';
+}
+
+function hideTooltip() { tooltip.style.display = 'none'; }
+
+function highlightCable(id) {
+  cableElements.forEach(({ el, feature }) => {
+    const same = feature.properties.id === id;
+    el.classList.toggle('highlighted', same);
+    el.classList.toggle('dimmed', !same);
+  });
+}
+
+function clearHighlight() {
+  cableElements.forEach(({ el }) => {
+    el.classList.remove('highlighted', 'dimmed');
+  });
+}
+
+// ── Filter ────────────────────────────────────────────────────────
+document.querySelectorAll('.btn').forEach(btn => {
+  btn.addEventListener('click', function() {
+    document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+    this.classList.add('active');
+    activeFilter = this.dataset.filter;
+    applyFilter();
+    updateStats();
+  });
+});
+
+function applyFilter() {
+  cableElements.forEach(({ el, feature }) => {
+    let show = true;
+    if (activeFilter === 'active')  show = !isPlannedColor(feature.properties.color);
+    if (activeFilter === 'planned') show = isPlannedColor(feature.properties.color);
+    if (activeFilter === 'landing') show = false;
+    el.style.display = show ? '' : 'none';
+  });
+
+  const showLanding = activeFilter === 'landing' || activeFilter === 'all';
+  landingElements.forEach(({ el }) => {
+    el.style.display = showLanding ? '' : 'none';
+  });
+}
+
+function updateStats() {
+  let shown = cableElements.filter(({ el, feature }) => {
+    if (activeFilter === 'active')  return !isPlannedColor(feature.properties.color);
+    if (activeFilter === 'planned') return isPlannedColor(feature.properties.color);
+    if (activeFilter === 'landing') return false;
+    return true;
+  }).length;
+  const landingShown = (activeFilter === 'all' || activeFilter === 'landing') ? landingData.length : 0;
+  const statEl = document.getElementById('stats');
+  if (activeFilter === 'landing') {
+    statEl.textContent = `${landingData.length} landing stations`;
+  } else {
+    statEl.textContent = `${shown} cables · ${landingShown > 0 ? landingData.length + ' landing stations · ' : ''}data via TeleGeography`;
+  }
+}
+
+// ── Redraw ────────────────────────────────────────────────────────
+function redraw() {
+  // Land
+  landG.selectAll('path').attr('d', path);
+
+  // Cables — D3 geoPath handles MultiLineString clip at horizon
+  cableG.selectAll('path').attr('d', d => path(d.geometry));
+
+  // Landing dots — manual geoDistance check
+  const rot = projection.rotate();
+  const center = [-rot[0], -rot[1]];
+  dotG.selectAll('circle').each(function(d) {
+    const [lon, lat] = d.geometry.coordinates;
+    const front = d3.geoDistance([lon, lat], center) < Math.PI / 2;
+    if (!front) {
+      d3.select(this).attr('display', 'none');
+      return;
+    }
+    const coords = projection([lon, lat]);
+    if (!coords) { d3.select(this).attr('display', 'none'); return; }
+    d3.select(this).attr('display', null).attr('cx', coords[0]).attr('cy', coords[1]);
+  });
+}
+
+// ── Auto-spin ─────────────────────────────────────────────────────
+let lastTime = null;
+function startSpin() {
+  function frame(t) {
+    if (spinning && !dragActive) {
+      const dt = lastTime ? t - lastTime : 0;
+      lastTime = t;
+      const r = projection.rotate();
+      projection.rotate([r[0] + dt * 0.012, r[1]]);
+      redraw();
+    } else {
+      lastTime = null;
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+</script>
+</body>
+</html>
